@@ -1,6 +1,0 @@
-#!/bin/bash
-# Stop the AllPlay runit service when the companion switch is turned off or uninstalled
-SVC="/run/allplay-tesla/sv/allplay"
-if [ -e "$SVC" ] && command -v sv >/dev/null 2>&1; then
-    sv -w 10 stop "$SVC" 2>/dev/null || true
-fi
