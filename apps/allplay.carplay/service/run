@@ -40,9 +40,42 @@ deploy() {
 deploy || log "initial deploy failed; will retry"
 heartbeat
 
+# Tesla's BlueZ stack (bluetoothd + btd-helper) can be stopped during QtCar or
+# AllPlay redeployment. Without org.bluez on D-Bus, allplay-rootd loops forever
+# on "Bluetooth inventory unavailable" and CarPlay never advertises.
+bt_miss_ticks=0
+ensure_bluetooth() {
+    if sv status bluetoothd 2>/dev/null | grep -q '^run:' && \
+       sv status btd-helper 2>/dev/null | grep -q '^run:'; then
+        bt_miss_ticks=0
+        return 0
+    fi
+    bt_miss_ticks=$((bt_miss_ticks + 1))
+    if [ "$bt_miss_ticks" -lt 2 ]; then
+        return 0
+    fi
+    bt_miss_ticks=0
+    local bt_restarted=0
+    if ! sv status bluetoothd 2>/dev/null | grep -q '^run:'; then
+        log "bluetoothd is down; starting BlueZ stack"
+        sv start bluetoothd >/dev/null 2>&1 || log "sv start bluetoothd failed"
+        bt_restarted=1
+    fi
+    if ! sv status btd-helper 2>/dev/null | grep -q '^run:'; then
+        log "btd-helper is down; starting"
+        sv start btd-helper >/dev/null 2>&1 || log "sv start btd-helper failed"
+    fi
+    if [ "$bt_restarted" -eq 1 ]; then
+        sleep 2
+        log "BlueZ restored; restarting AllPlay to re-bind $ALLPLAY_BT_ADAPTER adapter"
+        sv restart "$SVC" >/dev/null 2>&1 || :
+    fi
+}
+
 miss_ticks=0
 while true; do
     heartbeat
+    ensure_bluetooth
     if [ ! -x "$BASE/restart_media.sh" ]; then
         miss_ticks=$((miss_ticks + 1))
         if [ "$miss_ticks" -ge 3 ]; then
