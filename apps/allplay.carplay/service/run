@@ -10,6 +10,9 @@ PAYLOAD="$PKG_DIR/payload/allplay-tesla-deploy.tar.gz"
 BASE="/tmp/allplay-tesla"
 SVC="/run/allplay-tesla/sv/allplay"
 RUN_DIR="/run/appstore/services/$APP_ID"
+# Use the rear BlueZ adapter by default: the front stack can stall during
+# CarPlay pairing on this vehicle. Override by setting ALLPLAY_BT_ADAPTER before launch.
+export ALLPLAY_BT_ADAPTER="${ALLPLAY_BT_ADAPTER:-rear}"
 mkdir -p "$RUN_DIR"
 
 log() { echo "[allplay.carplay] $(date -Iseconds) $*"; }
@@ -27,7 +30,7 @@ deploy() {
     if [ -d "$BASE" ] && [ ! -x "$BASE/restart_media.sh" ]; then
         rm -rf "$BASE"
     fi
-    log "deploying AllPlay from $PAYLOAD"
+    log "deploying AllPlay from $PAYLOAD (ALLPLAY_BT_ADAPTER=$ALLPLAY_BT_ADAPTER)"
     tar -xzf "$PAYLOAD" -C /tmp || return 1
     chmod 755 "$BASE/restart_media.sh" "$BASE/bin/"* "$BASE/inject/"* || return 1
     /bin/bash "$BASE/restart_media.sh" || return 1
@@ -37,14 +40,27 @@ deploy() {
 deploy || log "initial deploy failed; will retry"
 heartbeat
 
+miss_ticks=0
 while true; do
     heartbeat
     if [ ! -x "$BASE/restart_media.sh" ]; then
-        log "/tmp/allplay-tesla missing; redeploying"
-        deploy || :
+        miss_ticks=$((miss_ticks + 1))
+        if [ "$miss_ticks" -ge 3 ]; then
+            log "/tmp/allplay-tesla missing; redeploying"
+            deploy || :
+            miss_ticks=0
+        fi
     elif ! sv status "$SVC" 2>/dev/null | grep -q '^run:'; then
-        log "AllPlay runit service not running; redeploying"
-        deploy || :
+        # Debounce: Bluetooth stack switches can make sv status briefly non-run.
+        # Restarting restart_media.sh during pairing would abort the connection.
+        miss_ticks=$((miss_ticks + 1))
+        if [ "$miss_ticks" -ge 3 ]; then
+            log "AllPlay runit service not running; redeploying"
+            deploy || :
+            miss_ticks=0
+        fi
+    else
+        miss_ticks=0
     fi
     sleep 15
 done
