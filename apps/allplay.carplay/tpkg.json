@@ -7,7 +7,7 @@
   "category": "tools",
   "type": "service",
   "surfaces": ["switch"],
-  "version": "1.0.0",
+  "version": "1.0.1",
   "glyph": "AP",
   "color": "linear-gradient(135deg,#0ea5e9,#2563eb)",
   "permission_level": "L4",
@@ -32,5 +32,5 @@
     "default_enabled": true
   },
   "min_store_version": "2.7.0",
-  "changelog": "首次打包：集成 allplay-tesla 2026.26.200.11 完整部署包，由 L4 伴生服务自动部署到 /tmp/allplay-tesla 并在重启/S3 唤醒后自愈。"
+  "changelog": "默认改用后排蓝牙（ALLPLAY_BT_ADAPTER=rear）以规避前排蓝牙配对卡死；自愈循环增加连续 3 次确认防抖，避免打断蓝牙配对与重连。"
 }
