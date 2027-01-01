@@ -7,7 +7,7 @@
   "category": "tools",
   "type": "service",
   "surfaces": ["switch"],
-  "version": "1.0.1",
+  "version": "1.0.2",
   "glyph": "AP",
   "color": "linear-gradient(135deg,#0ea5e9,#2563eb)",
   "permission_level": "L4",
@@ -32,5 +32,5 @@
     "default_enabled": true
   },
   "min_store_version": "2.7.0",
-  "changelog": "默认改用后排蓝牙（ALLPLAY_BT_ADAPTER=rear）以规避前排蓝牙配对卡死；自愈循环增加连续 3 次确认防抖，避免打断蓝牙配对与重连。"
+  "changelog": "默认改用后排蓝牙（ALLPLAY_BT_ADAPTER=rear）；自愈循环增加蓝牙栈存活检查，QtCar / AllPlay 重部署后自动拉起 bluetoothd 与 btd-helper 并重启 AllPlay，彻底解决蓝牙打不开。"
 }
