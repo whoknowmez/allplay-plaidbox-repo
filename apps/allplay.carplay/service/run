@@ -22,6 +22,55 @@ heartbeat() {
         "$APP_ID" "$(id -u)" "$(date +%s)" > "$RUN_DIR/heartbeat.json" 2>/dev/null || true
 }
 
+bt_ready() {
+    sv status bluetoothd 2>/dev/null | grep -q '^run:' &&
+    sv status btd-helper 2>/dev/null | grep -q '^run:'
+}
+
+bring_bt_up() {
+    if ! sv status bluetoothd 2>/dev/null | grep -q '^run:'; then
+        log "bluetoothd is down; starting BlueZ stack before deploy"
+        sv start bluetoothd >/dev/null 2>&1 || log "sv start bluetoothd failed"
+    fi
+    if ! sv status btd-helper 2>/dev/null | grep -q '^run:'; then
+        log "btd-helper is down; starting before deploy"
+        sv start btd-helper >/dev/null 2>&1 || log "sv start btd-helper failed"
+    fi
+}
+
+media_ready() {
+    (
+        export PIPEWIRE_RUNTIME_DIR=/var/run/pipewire PIPEWIRE_CONFIG_NAME=client.conf
+        timeout 2 /sbin/chpst -u tesla:tesla:pipewire:audio /usr/bin/pw-cli ls Node 2>/dev/null |
+            grep -F 'node.name = "mediaserver"' >/dev/null || exit 1
+        timeout 2 /sbin/chpst -u tesla:tesla:pipewire:audio /usr/bin/audioctl stream-dump 2>/dev/null |
+            grep -qx 'ok' || exit 1
+    )
+}
+
+# On wake-up QtCar refresh often stops bluetoothd/btd-helper while mediaserver is
+# still coming up. Calling restart_media.sh too early drops it into USB diagnostics
+# mode (only allplay-usb), which showed up as "AllPlay fails on first entry, works
+# only after a fake QtCar restart". Wait for both dependencies before first deploy.
+wait_initial_deps() {
+    local i
+    for i in 1 2 3 4 5 6 7 8; do
+        bt_ready || bring_bt_up
+        if bt_ready && media_ready; then
+            log "initial deps ready (BlueZ + PipeWire mediaserver)"
+            return 0
+        fi
+        sleep 2
+    done
+    log "initial deps not fully ready after 16s; proceeding with deploy attempt"
+}
+
+# restart_media.sh writes `exec ./allplay-usb` into $SVC/run when preflight fails;
+# such a service is still `run:`, so sv status alone cannot detect diagnostics mode.
+is_diagnostics() {
+    [ -f "$SVC/run" ] && ! grep -q 'allplay-rootd --service' "$SVC/run" 2>/dev/null
+}
+
 deploy() {
     if [ ! -f "$PAYLOAD" ]; then
         log "ERROR: payload missing: $PAYLOAD"
@@ -33,10 +82,16 @@ deploy() {
     log "deploying AllPlay from $PAYLOAD (ALLPLAY_BT_ADAPTER=$ALLPLAY_BT_ADAPTER)"
     tar -xzf "$PAYLOAD" -C /tmp || return 1
     chmod 755 "$BASE/restart_media.sh" "$BASE/bin/"* "$BASE/inject/"* || return 1
-    /bin/bash "$BASE/restart_media.sh" || return 1
+    # preflight can still flake right after wake-up; retry once before giving up.
+    if ! /bin/bash "$BASE/restart_media.sh"; then
+        log "restart_media.sh failed; retrying after 3s"
+        sleep 3
+        /bin/bash "$BASE/restart_media.sh" || return 1
+    fi
     log "AllPlay service started"
 }
 
+wait_initial_deps
 deploy || log "initial deploy failed; will retry"
 heartbeat
 
@@ -45,8 +100,7 @@ heartbeat
 # on "Bluetooth inventory unavailable" and CarPlay never advertises.
 bt_miss_ticks=0
 ensure_bluetooth() {
-    if sv status bluetoothd 2>/dev/null | grep -q '^run:' && \
-       sv status btd-helper 2>/dev/null | grep -q '^run:'; then
+    if bt_ready; then
         bt_miss_ticks=0
         return 0
     fi
@@ -67,8 +121,13 @@ ensure_bluetooth() {
     fi
     if [ "$bt_restarted" -eq 1 ]; then
         sleep 2
-        log "BlueZ restored; restarting AllPlay to re-bind $ALLPLAY_BT_ADAPTER adapter"
-        sv restart "$SVC" >/dev/null 2>&1 || :
+        if is_diagnostics; then
+            log "BlueZ restored; redeploying AllPlay out of diagnostics mode"
+            deploy || :
+        else
+            log "BlueZ restored; restarting AllPlay to re-bind $ALLPLAY_BT_ADAPTER adapter"
+            sv restart "$SVC" >/dev/null 2>&1 || :
+        fi
     fi
 }
 
@@ -80,6 +139,15 @@ while true; do
         miss_ticks=$((miss_ticks + 1))
         if [ "$miss_ticks" -ge 3 ]; then
             log "/tmp/allplay-tesla missing; redeploying"
+            deploy || :
+            miss_ticks=0
+        fi
+    elif is_diagnostics; then
+        # Recover from an earlier preflight failure instead of waiting forever
+        # on a `run:` USB-diagnostics service.
+        miss_ticks=$((miss_ticks + 1))
+        if [ "$miss_ticks" -ge 2 ]; then
+            log "AllPlay in USB diagnostics mode; redeploying"
             deploy || :
             miss_ticks=0
         fi
