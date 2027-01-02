@@ -7,7 +7,7 @@
   "category": "tools",
   "type": "service",
   "surfaces": ["switch"],
-  "version": "1.0.2",
+  "version": "1.0.3",
   "glyph": "AP",
   "color": "linear-gradient(135deg,#0ea5e9,#2563eb)",
   "permission_level": "L4",
@@ -32,5 +32,5 @@
     "default_enabled": true
   },
   "min_store_version": "2.7.0",
-  "changelog": "默认改用后排蓝牙（ALLPLAY_BT_ADAPTER=rear）；自愈循环增加蓝牙栈存活检查，QtCar / AllPlay 重部署后自动拉起 bluetoothd 与 btd-helper 并重启 AllPlay，彻底解决蓝牙打不开。"
+  "changelog": "默认后排蓝牙（ALLPLAY_BT_ADAPTER=rear）+ 蓝牙栈存活自愈；1.0.3 首次部署前等待蓝牙栈与 PipeWire 媒体栈就绪，并识别/退出 USB diagnostics 模式，解决上车首次打不开、需等车机假重启一次才正常的问题。"
 }
